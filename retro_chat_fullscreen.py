@@ -141,9 +141,8 @@ class RetroChatApp:
         self.input_field.bind('<Up>', self.history_up)
         self.input_field.bind('<Down>', self.history_down)
 
-        # 포커스 강제 설정
-        self.input_field.focus_set()
-        self.input_field.focus_force()
+        # 포커스 - 실제 설정은 창이 완전히 뜬 후 after()로 처리
+        # (Linux/RPi에서 setup_ui 도중 focus_force는 무시됨)
 
         # ====== 상태바 ======
         status_frame = tk.Frame(main_container, bg=self.colors['bg'])
@@ -194,9 +193,15 @@ class RetroChatApp:
         )
         hint.pack(fill='x')
 
+        # 전체 화면 어디서든 클릭하면 입력창으로 포커스
+        main_container.bind('<Button-1>', lambda e: self.set_focus())
+        self.root.bind('<Button-1>', lambda e: self.set_focus())
+
         # 커서 깜빡임 및 시간 업데이트
         self.cursor_blink()
         self.update_clock()
+        # 포커스 유지 루프 시작
+        self.keep_focus()
 
     def cursor_blink(self):
         """커서 깜빡임 효과"""
@@ -240,8 +245,9 @@ class RetroChatApp:
         for i, (tag, msg) in enumerate(boot_messages):
             self.root.after(i * 150, lambda t=tag, m=msg: self.add_message(m, t))
 
-        # 부팅 시퀀스 끝나고 포커스 재설정
-        self.root.after(len(boot_messages) * 150 + 100, self.set_focus)
+        # 부팅 시퀀스 끝나고 포커스 재설정 (충분한 딜레이 확보)
+        self.root.after(len(boot_messages) * 150 + 300, self.set_focus)
+        self.root.after(len(boot_messages) * 150 + 800, self.set_focus)  # 한 번 더 보장
 
     def add_message(self, message, tag='user'):
         """메시지 추가"""
@@ -436,10 +442,25 @@ ___[___________]___
         self.status_left.config(text=status)
 
     def set_focus(self):
-        """입력창에 포커스 설정"""
-        self.input_field.focus_set()
-        self.input_field.focus_force()
-        self.input_field.icursor('end')
+        """입력창에 포커스 설정 (Linux/RPi 호환)"""
+        try:
+            self.root.lift()                      # 창을 최상위로 올림
+            self.root.focus_force()               # 루트 창에 먼저 OS 포커스 요청
+            self.input_field.focus_set()          # 위젯에 포커스 설정
+            self.input_field.focus_force()        # 강제 적용
+            self.input_field.icursor('end')       # 커서를 끝으로
+        except Exception:
+            pass
+
+    def keep_focus(self):
+        """포커스 유지 - 1초마다 입력창에 포커스가 있는지 확인"""
+        try:
+            focused = self.root.focus_get()
+            if focused != self.input_field:
+                self.input_field.focus_set()
+            self.root.after(1000, self.keep_focus)
+        except Exception:
+            pass
 
     def toggle_fullscreen(self, event=None):
         """전체화면 토글"""
@@ -457,11 +478,15 @@ def main():
     # Tkinter 루트 생성
     root = tk.Tk()
 
-    # 화면 중앙 정렬 (전체화면이지만 설정)
+    # 화면 렌더링 완료 대기
     root.update_idletasks()
 
     # 애플리케이션 시작
     app = RetroChatApp(root)
+
+    # 메인루프 시작 직후 포커스 강제 설정 (Linux/RPi 필수)
+    root.after(200, app.set_focus)
+    root.after(600, app.set_focus)
 
     # 메인 루프
     root.mainloop()
